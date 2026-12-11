@@ -1,0 +1,325 @@
+<Window x:Class="DiskAudit.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:DiskAudit.UI"
+        Title="DiskAudit — что занимает место на диске"
+        Height="860" Width="1400" MinHeight="560" MinWidth="980"
+        WindowStartupLocation="CenterScreen"
+        FontFamily="Segoe UI" FontSize="13"
+        Background="{StaticResource BgBrush}">
+
+    <Window.Resources>
+        <ContextMenu x:Key="NodeMenu" x:Shared="False">
+            <MenuItem Header="Открыть в проводнике" Click="OpenInExplorer_Click" FontWeight="SemiBold"/>
+            <MenuItem Header="Показать на карте" Click="ShowOnMap_Click"/>
+            <MenuItem Header="Копировать путь" Click="CopyPath_Click"/>
+        </ContextMenu>
+        <Style x:Key="NodeRowStyle" TargetType="DataGridRow">
+            <Setter Property="ContextMenu" Value="{StaticResource NodeMenu}"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Панель инструментов -->
+        <Border Grid.Row="0" Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="12,10">
+            <DockPanel LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left" Text="DiskAudit" FontSize="19" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,16,0" Foreground="#111827"/>
+                <ComboBox x:Name="DriveCombo" DockPanel.Dock="Left" Width="380" Height="32" VerticalContentAlignment="Center"
+                          DisplayMemberPath="Display" Margin="0,0,4,0"/>
+                <Button x:Name="ScanButton" DockPanel.Dock="Left" Style="{StaticResource PrimaryButton}" Content="Сканировать диск" Click="ScanButton_Click"/>
+                <Button x:Name="FolderButton" DockPanel.Dock="Left" Content="Сканировать папку…" Click="FolderButton_Click"/>
+                <Button x:Name="CancelButton" DockPanel.Dock="Left" Content="Остановить" Click="CancelButton_Click" Visibility="Collapsed"/>
+
+                <Button x:Name="ExportCsvButton" DockPanel.Dock="Right" Content="Экспорт CSV" Click="ExportCsv_Click" IsEnabled="False"/>
+                <Button x:Name="ExportHtmlButton" DockPanel.Dock="Right" Content="Отчёт HTML" Click="ExportHtml_Click" IsEnabled="False"/>
+                <Button x:Name="ElevateButton" DockPanel.Dock="Right" Content="Быстрый режим (от администратора)" Click="ElevateButton_Click"
+                        ToolTip="Перезапустить программу с правами администратора: диск NTFS будет читаться через MFT за секунды. Доступ только на чтение."/>
+            </DockPanel>
+        </Border>
+
+        <!-- Сводка -->
+        <Border Grid.Row="1" Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="14,8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock x:Name="SummaryText" Text="Выберите диск и нажмите «Сканировать диск»." TextWrapping="Wrap" FontSize="14"/>
+                    <Grid Margin="0,6,0,0" Height="8" MaxWidth="700" HorizontalAlignment="Left" Width="700" x:Name="UsageBarHost" Visibility="Collapsed">
+                        <Border Background="#E5E7EB" CornerRadius="4"/>
+                        <Border x:Name="UsageBar" Background="{StaticResource AccentBrush}" CornerRadius="4" HorizontalAlignment="Left" Width="0"/>
+                    </Grid>
+                    <ProgressBar x:Name="Progress" Height="4" Margin="0,6,0,0" IsIndeterminate="True" Visibility="Collapsed" MaxWidth="700" HorizontalAlignment="Left" Width="700"/>
+                </StackPanel>
+                <Border Grid.Column="1" Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="6" Padding="10,4" VerticalAlignment="Center">
+                    <TextBlock Foreground="#065F46" FontWeight="SemiBold" Text="Только чтение: программа ничего не удаляет и не изменяет"/>
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- Основная часть -->
+        <Grid Grid.Row="2" Margin="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="470" MinWidth="280"/>
+                <ColumnDefinition Width="6"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Дерево папок -->
+            <Border Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="Папки и файлы (по размеру)" FontWeight="SemiBold" Margin="12,10,12,6"/>
+                    <Grid>
+                        <TreeView x:Name="FolderTree" BorderThickness="0" Margin="4,0,4,4"
+                                  VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                                  SelectedItemChanged="FolderTree_SelectedItemChanged">
+                            <TreeView.ItemContainerStyle>
+                                <Style TargetType="TreeViewItem">
+                                    <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/>
+                                    <Setter Property="ContextMenu" Value="{StaticResource NodeMenu}"/>
+                                    <Setter Property="Padding" Value="1"/>
+                                </Style>
+                            </TreeView.ItemContainerStyle>
+                            <TreeView.ItemTemplate>
+                                <HierarchicalDataTemplate ItemsSource="{Binding Children}">
+                                    <Grid ToolTip="{Binding ToolTipText}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="20"/>
+                                            <ColumnDefinition Width="190"/>
+                                            <ColumnDefinition Width="56"/>
+                                            <ColumnDefinition Width="72"/>
+                                            <ColumnDefinition Width="46"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Icon}" FontFamily="Segoe MDL2 Assets" Foreground="{Binding IconBrush}" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                        <Border Grid.Column="2" Background="#EEF2F7" Height="8" Width="50" CornerRadius="2" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                                        <Border Grid.Column="2" Background="#3B82F6" Height="8" Width="{Binding BarWidth}" CornerRadius="2" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="3" Text="{Binding SizeText}" TextAlignment="Right" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="4" Text="{Binding PercentText}" TextAlignment="Right" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
+                                    </Grid>
+                                </HierarchicalDataTemplate>
+                            </TreeView.ItemTemplate>
+                        </TreeView>
+                        <TextBlock x:Name="TreeEmptyHint" Text="Здесь будет дерево папок" Foreground="{StaticResource MutedBrush}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Grid>
+                </DockPanel>
+            </Border>
+
+            <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch" Background="Transparent"/>
+
+            <!-- Вкладки -->
+            <TabControl x:Name="Tabs" Grid.Column="2" Background="White" BorderBrush="{StaticResource LineBrush}">
+
+                <TabItem Header="Карта диска">
+                    <DockPanel Margin="6">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <Button x:Name="UpButton" DockPanel.Dock="Left" Style="{StaticResource SmallButton}" Content="↑ Вверх" Click="UpButton_Click" IsEnabled="False" Margin="0,0,8,0"/>
+                            <Button DockPanel.Dock="Left" Style="{StaticResource SmallButton}" Content="К корню" Click="RootButton_Click" Margin="0,0,8,0"/>
+                            <TextBlock x:Name="MapPath" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
+                        <TextBlock x:Name="MapHover" DockPanel.Dock="Bottom" Margin="2,6,0,0" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis"
+                                   Text="Наведите курсор на блок, чтобы увидеть путь. Двойной щелчок по папке — войти. Правая кнопка — открыть в проводнике."/>
+                        <WrapPanel x:Name="Legend" DockPanel.Dock="Bottom" Margin="0,6,0,0"/>
+                        <ui:TreemapControl x:Name="Treemap">
+                            <ui:TreemapControl.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="Открыть в проводнике" Click="MapOpen_Click" FontWeight="SemiBold"/>
+                                    <MenuItem Header="Войти в папку" Click="MapEnter_Click"/>
+                                    <MenuItem Header="Копировать путь" Click="MapCopy_Click"/>
+                                </ContextMenu>
+                            </ui:TreemapControl.ContextMenu>
+                        </ui:TreemapControl>
+                    </DockPanel>
+                </TabItem>
+
+                <TabItem Header="Крупные файлы">
+                    <DataGrid x:Name="TopFilesGrid" RowStyle="{StaticResource NodeRowStyle}" MouseDoubleClick="Grid_MouseDoubleClick" Margin="4">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Имя" Binding="{Binding Name}" Width="260"/>
+                            <DataGridTextColumn Header="Размер" Binding="{Binding SizeText}" SortMemberPath="Size" Width="90"/>
+                            <DataGridTextColumn Header="Тип" Binding="{Binding Category}" Width="150"/>
+                            <DataGridTextColumn Header="Изменён" Binding="{Binding Modified}" SortMemberPath="ModifiedDate" Width="90"/>
+                            <DataGridTextColumn Header="Папка" Binding="{Binding Folder}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </TabItem>
+
+                <TabItem Header="Типы файлов">
+                    <Grid Margin="4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="10"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="По категориям" FontWeight="SemiBold" Margin="4,4,0,6"/>
+                            <DataGrid x:Name="CategoryGrid">
+                                <DataGrid.Columns>
+                                    <DataGridTemplateColumn Header="Категория" Width="190" SortMemberPath="Name">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Border Width="12" Height="12" CornerRadius="3" Background="{Binding Brush}" Margin="0,0,8,0"/>
+                                                    <TextBlock Text="{Binding Name}"/>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn Header="Размер" Binding="{Binding SizeText}" SortMemberPath="Size" Width="85"/>
+                                    <DataGridTextColumn Header="Файлов" Binding="{Binding Count, StringFormat=N0}" Width="80"/>
+                                    <DataGridTemplateColumn Header="Доля" Width="*" SortMemberPath="Percent">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Border Height="10" CornerRadius="2" Background="{Binding Brush}" Width="{Binding BarWidth}"/>
+                                                    <TextBlock Text="{Binding PercentText}" Margin="6,0,0,0" Foreground="{StaticResource MutedBrush}"/>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                        <DockPanel Grid.Column="2">
+                            <TextBlock DockPanel.Dock="Top" Text="По расширениям (топ-100)" FontWeight="SemiBold" Margin="4,4,0,6"/>
+                            <DataGrid x:Name="ExtGrid">
+                                <DataGrid.Columns>
+                                    <DataGridTemplateColumn Header="Расширение" Width="120" SortMemberPath="Name">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Border Width="12" Height="12" CornerRadius="3" Background="{Binding Brush}" Margin="0,0,8,0"/>
+                                                    <TextBlock Text="{Binding Name}"/>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn Header="Категория" Binding="{Binding Category}" Width="140"/>
+                                    <DataGridTextColumn Header="Размер" Binding="{Binding SizeText}" SortMemberPath="Size" Width="85"/>
+                                    <DataGridTextColumn Header="Файлов" Binding="{Binding Count, StringFormat=N0}" Width="80"/>
+                                    <DataGridTextColumn Header="Доля" Binding="{Binding PercentText}" SortMemberPath="Percent" Width="*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </Grid>
+                </TabItem>
+
+                <TabItem x:Name="RecTab" Header="Рекомендации">
+                    <DockPanel Margin="6">
+                        <Border DockPanel.Dock="Top" Background="#F9FAFB" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock x:Name="RecSummary" FontSize="14" FontWeight="SemiBold" Text="Рекомендации появятся после сканирования."/>
+                                <TextBlock Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0"
+                                           Text="Это только советы. Программа ничего не удаляет: у каждого пункта есть кнопка «Открыть», дальше решаете вы. Зелёное можно чистить спокойно, жёлтое — сначала посмотреть, красное — не трогать руками."/>
+                            </StackPanel>
+                        </Border>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <ItemsControl x:Name="RecList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Margin="0,0,4,10">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="6"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Border Background="{Binding LevelBrush}" CornerRadius="8,0,0,8"/>
+                                                <StackPanel Grid.Column="1" Margin="14,10,14,10">
+                                                    <DockPanel>
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding SizeText}" FontSize="17" FontWeight="Bold" VerticalAlignment="Center"/>
+                                                        <Border Background="{Binding LevelBrush}" CornerRadius="4" Padding="6,1" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding LevelText}" Foreground="White" FontSize="10" FontWeight="Bold"/>
+                                                        </Border>
+                                                        <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                                    </DockPanel>
+                                                    <TextBlock Text="{Binding Why}" TextWrapping="Wrap" Foreground="#4B5563" Margin="0,6,0,0"/>
+                                                    <TextBlock Text="{Binding HowToHeader}" FontWeight="SemiBold" Margin="0,8,0,2"/>
+                                                    <TextBox Text="{Binding HowTo, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0"
+                                                             Background="#F3F4F6" Padding="6,4"/>
+                                                    <Expander Header="{Binding ItemsHeader}" Margin="0,8,0,0">
+                                                        <ItemsControl ItemsSource="{Binding Items}" Margin="0,4,0,0">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <DockPanel Margin="0,2" ContextMenu="{StaticResource NodeMenu}" Background="Transparent">
+                                                                        <Button DockPanel.Dock="Right" Style="{StaticResource SmallButton}" Content="Открыть" Click="OpenRow_Click"/>
+                                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding SizeText}" Width="80" TextAlignment="Right" Margin="8,0" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                                                                        <StackPanel VerticalAlignment="Center">
+                                                                            <TextBlock Text="{Binding Path}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}"/>
+                                                                            <TextBlock Text="{Binding Hint}" Foreground="{StaticResource MutedBrush}" FontSize="11" Visibility="{Binding HintVisibility}" TextTrimming="CharacterEllipsis"/>
+                                                                        </StackPanel>
+                                                                    </DockPanel>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </Expander>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </DockPanel>
+                </TabItem>
+
+                <TabItem Header="Дубликаты">
+                    <DockPanel Margin="6">
+                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+                            <TextBlock Text="Файлы от" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <ComboBox x:Name="DupMinSize" Width="90" SelectedIndex="1" VerticalContentAlignment="Center">
+                                <ComboBoxItem Content="1 МБ"/>
+                                <ComboBoxItem Content="10 МБ"/>
+                                <ComboBoxItem Content="100 МБ"/>
+                            </ComboBox>
+                            <Button x:Name="FindDupButton" Style="{StaticResource PrimaryButton}" Content="Найти дубликаты" Click="FindDup_Click" IsEnabled="False" Margin="8,0"/>
+                            <TextBlock x:Name="DupStatus" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"
+                                       Text="Сравнивает содержимое файлов (SHA-256). Файлы только читаются. Папка Windows пропускается."/>
+                        </StackPanel>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <ItemsControl x:Name="DupList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Margin="0,0,4,8" Padding="12,8">
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding FirstName}" FontWeight="SemiBold" FontSize="14"/>
+                                                <TextBlock Text="{Binding Header}" Foreground="#B45309" Margin="0,2,0,6"/>
+                                                <ItemsControl ItemsSource="{Binding Files}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <DockPanel Margin="0,2" ContextMenu="{StaticResource NodeMenu}" Background="Transparent">
+                                                                <Button DockPanel.Dock="Right" Style="{StaticResource SmallButton}" Content="Открыть" Click="OpenRow_Click"/>
+                                                                <TextBlock DockPanel.Dock="Right" Text="{Binding Modified}" Width="80" Margin="8,0" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}"/>
+                                                                <TextBlock Text="{Binding Path}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" VerticalAlignment="Center"/>
+                                                            </DockPanel>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </DockPanel>
+                </TabItem>
+            </TabControl>
+        </Grid>
+
+        <!-- Строка состояния -->
+        <Border Grid.Row="3" Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="12,5">
+            <DockPanel>
+                <TextBlock x:Name="AdminText" DockPanel.Dock="Right" Foreground="{StaticResource MutedBrush}"/>
+                <TextBlock x:Name="StatusText" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis" Text="Готово."/>
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>

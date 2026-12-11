@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Restore
+        run: dotnet restore DiskAudit.sln
+      - name: Build
+        run: dotnet build DiskAudit.sln -c Release --no-restore
+      - name: Test
+        run: dotnet test DiskAudit.sln -c Release --no-build --verbosity normal
+      - name: Guard - no file deletion APIs in the app
+        shell: pwsh
+        run: |
+          $hits = Get-ChildItem src -Recurse -Filter *.cs | Select-String -Pattern 'File\.Delete|Directory\.Delete|File\.Move|Directory\.Move|File\.Replace|DeleteFile|SHFileOperation|MoveFileEx|RemoveDirectory|Recycle\(|FileSystem\.Delete'
+          if ($hits) { $hits | ForEach-Object { Write-Host $_ }; throw "Found file modification APIs. DiskAudit must stay read-only." }

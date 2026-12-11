@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>DiskAudit</AssemblyName>
+    <RootNamespace>DiskAudit</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>0.1.0</Version>
+    <Product>DiskAudit</Product>
+    <Description>Read-only disk space analyzer for Windows</Description>
+    <TieredPGO>true</TieredPGO>
+  </PropertyGroup>
+
+</Project>
